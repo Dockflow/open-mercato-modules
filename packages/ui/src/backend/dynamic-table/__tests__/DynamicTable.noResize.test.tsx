@@ -75,6 +75,12 @@ function Harness(props: Record<string, unknown>) {
   )
 }
 
+// A loaded runner can take well over a fixed sleep to commit, so wait for the state itself, with a deadline.
+const until = async (ready: () => boolean, ms = 2000) => {
+  const deadline = Date.now() + ms
+  while (!ready() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10))
+}
+
 const frame = () => document.querySelector('.hot-container') as HTMLElement
 const rowsRegion = () => document.querySelector('.hot-virtual-container') as HTMLElement
 const layoutChanged = () => act(() => observers.forEach((notify) => notify()))
@@ -185,17 +191,16 @@ describe('DynamicTable — switching views keeps column widths steady', () => {
     // Outside act(): React's work runs in its own tasks, as in a browser, and the page is painted between them.
     env.IS_REACT_ACT_ENVIRONMENT = false
     const root = createRoot(host)
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 50))
     const widths = () => [...host.querySelectorAll<HTMLElement>('th.hot-col-header')].map((th) => th.style.width)
     const painted: string[][] = []
     const watch = new MutationObserver(() => painted.push(widths()))
     try {
       root.render(React.createElement(Harness, props('two')))
-      await settle()
+      await until(() => widths().length === 2)
       expect(widths()).toEqual(['120px', '200px'])
       watch.observe(host, { subtree: true, childList: true, attributes: true })
       root.render(React.createElement(Harness, props('three')))
-      await settle()
+      await until(() => widths().length === 3)
       expect(widths()).toEqual(['80px', '120px', '200px'])
       expect(painted.filter((w) => w.length === 3)).toEqual(painted.filter((w) => w.length === 3).map(() => ['80px', '120px', '200px']))
     } finally {
@@ -223,7 +228,7 @@ describe('DynamicTable — a wider container fills its columns in the same frame
     const widths = () => [...host.querySelectorAll<HTMLElement>('th.hot-col-header')].map((th) => th.style.width)
     try {
       root.render(React.createElement(Harness, { columns: two, height: 400 }))
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await until(() => widths().length === 2)
       expect(widths()).toEqual(['120px', '200px'])
       // The widget's box grows (it mounted narrow); the observer fires before the browser paints.
       heights.set('width', 1000)
